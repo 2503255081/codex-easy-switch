@@ -44,8 +44,11 @@ else:
         tar.add(exe, arcname=name, recursive=False)
 report = work / "self-test.json"
 env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "CODEX", "OPENAI", "OPENCODEX", "DEEPSEEK"))}
-subprocess.run([str(exe), "--self-test", str(report)], check=True, timeout=60, env=env, cwd=work)
-print(report.read_text())
+report.unlink(missing_ok=True)
+result = subprocess.run([str(exe), "--self-test", str(report)], timeout=60, env=env, cwd=work)
+if report.exists():
+    print(report.read_text(encoding="utf-8"))
+result.check_returncode()
 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 archive.with_suffix(archive.suffix + ".sha256").write_text(digest + "  " + archive.name + "\n")
 print("READY", archive.name, archive.stat().st_size, digest)

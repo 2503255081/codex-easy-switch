@@ -22,13 +22,19 @@ def self_test(report):
         env = dict(os.environ)
         env.update(CODEX_SWITCH_REAL_CLI=str(fake), CODEX_SWITCH_PROVIDER="launcher_custom",
                    CODEX_SWITCH_LAST_MODEL_FILE=str(root / "last"), PYINSTALLER_RESET_ENVIRONMENT="1")
-        request = {"id": 1, "method": "thread/resume", "params": {"modelProvider": "openai", "model": "sample-model"}}
+        resume = {"id": 1, "method": "thread/resume",
+                  "params": {"modelProvider": "openai", "model": "old-model"}}
+        turn = {"id": 2, "method": "turn/start", "params": {
+            "model": "old-model", "collaborationMode": {"mode": "default", "settings": {"model": "sample-model"}},
+        }}
         process = subprocess.run([sys.executable, "--bridge", "app-server"], env=env,
-                                 input=json.dumps(request) + "\n", text=True, capture_output=True, timeout=30)
+                                 input="".join(json.dumps(request) + "\n" for request in (resume, turn, resume)),
+                                 text=True, capture_output=True, timeout=30)
         if process.returncode:
             raise RuntimeError("Bridge self-test failed: " + process.stderr[-500:])
-        result = json.loads(process.stdout)
+        first, submitted, result = (json.loads(line) for line in process.stdout.splitlines())
         assert result["params"]["modelProvider"] == "launcher_custom"
+        assert first == result and submitted == turn
         assert (root / "last").read_text() == "sample-model"
         profile = new_profile("test", "responses", "https://example.com/v1", "sample-model")
         document = tomlkit.parse(candidate(b'[projects."/fixture"]\ntrust_level="trusted"\n', profile).decode())
