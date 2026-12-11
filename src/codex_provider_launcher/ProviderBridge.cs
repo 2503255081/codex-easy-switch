@@ -71,8 +71,15 @@ public class ProviderBridge {
         string selected=p.ContainsKey("model")?p["model"] as string:null;
         if(string.IsNullOrEmpty(selected) && config!=null && config.ContainsKey("model"))selected=config["model"] as string;
         string lastFile=Environment.GetEnvironmentVariable("CODEX_SWITCH_LAST_MODEL_FILE");
-        if(provider=="launcher_custom" && string.IsNullOrEmpty(fixedModel) && !string.IsNullOrEmpty(lastFile) && !string.IsNullOrEmpty(selected) && System.Text.RegularExpressions.Regex.IsMatch(selected,@"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}\z"))
-            try { File.WriteAllText(lastFile,selected,new UTF8Encoding(false)); } catch(IOException) {} catch(UnauthorizedAccessException) {}
+        if(turn && provider=="launcher_custom" && string.IsNullOrEmpty(fixedModel) && !string.IsNullOrEmpty(lastFile)) {
+            // Desktop can send the picker selection in collaborationMode.settings.
+            // Opening or restoring a thread does not count as using its model.
+            var collaboration = p.ContainsKey("collaborationMode") ? p["collaborationMode"] as Dictionary<string,object> : null;
+            var settings = collaboration != null && collaboration.ContainsKey("settings")
+                ? collaboration["settings"] as Dictionary<string,object> : null;
+            string modeModel = settings != null && settings.ContainsKey("model") ? settings["model"] as string : null;
+            RememberModel(lastFile, string.IsNullOrEmpty(modeModel) ? selected : modeModel);
+        }
         if(!thread && (string.IsNullOrEmpty(fixedModel) || provider!="launcher_custom"))return line;
         string allowedJson=Environment.GetEnvironmentVariable("CODEX_SWITCH_ALLOWED_MODELS");
         var allowed=new List<string>();
@@ -99,6 +106,19 @@ public class ProviderBridge {
         string log=Environment.GetEnvironmentVariable("CODEX_SWITCH_LOG");
         if(!string.IsNullOrEmpty(log))try{File.AppendAllText(log,DateTime.UtcNow.ToString("o")+" "+method+" provider="+provider+Environment.NewLine);}catch{}
         return json.Serialize(obj);
+    }
+    static void RememberModel(string path, string model) {
+        if(string.IsNullOrEmpty(model) || !System.Text.RegularExpressions.Regex.IsMatch(model,@"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}\z"))
+            return;
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            File.WriteAllText(temporary,model,new UTF8Encoding(false));
+            if(File.Exists(path)) File.Replace(temporary,path,null);
+            else File.Move(temporary,path);
+        } catch(IOException) {} catch(UnauthorizedAccessException) {}
+        finally {
+            try { File.Delete(temporary); } catch(IOException) {} catch(UnauthorizedAccessException) {}
+        }
     }
     public static int Main(string[] args) {
         Process child=null;IntPtr job=IntPtr.Zero;

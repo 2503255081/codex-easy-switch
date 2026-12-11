@@ -257,7 +257,7 @@ def discover(profile: Profile, key: str, cli: Path, preferred: str = "") -> tupl
     return candidates[0][0], native
 
 
-def fetch(profile: Profile, key: str, cli: Path) -> tuple[Path, list[dict]]:
+def fetch(profile: Profile, key: str, cli: Path, *, prefer_selected: bool = False) -> tuple[Path, list[dict]]:
     version = subprocess.run([str(cli), "--version"], capture_output=True, text=True, timeout=10,
                              env=clean_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     match = re.match(r"^codex-cli\s+(\S+)", version.stdout.strip())
@@ -285,6 +285,14 @@ def fetch(profile: Profile, key: str, cli: Path) -> tuple[Path, list[dict]]:
     models = [m for m in models if not (m["slug"].endswith("--fast") and m["slug"][:-6] in entries and entries[m["slug"][:-6]]["visibility"] == "list")]
     if profile.model not in [m["slug"] for m in models if m["visibility"] == "list"]:
         raise ValueError("所选模型未在服务的可见模型目录中启用。")
+    if prefer_selected:
+        # Desktop uses the first visible model by priority for model/list's
+        # isDefault flag, independently of the model in config.toml.
+        first_priority = min(m["priority"] for m in models if m["visibility"] == "list")
+        for model in models:
+            if model["slug"] == profile.model:
+                model["priority"] = first_priority - 1
+                break
     raw = json.dumps({"models": models}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     path = data_dir() / "catalogs" / ("catalog-" + hashlib.sha256(raw).hexdigest() + ".json")
     if path.exists() and path.read_bytes() != raw:

@@ -25,16 +25,22 @@ class NativeBridgeTests(unittest.TestCase):
             env = os.environ.copy()
             env.update(CODEX_SWITCH_REAL_CLI=str(target), CODEX_SWITCH_PROVIDER="launcher_custom")
             last = root / "last-model.txt"
+            last.write_text("saved-model", encoding="utf-8")
             env["CODEX_SWITCH_LAST_MODEL_FILE"] = str(last)
             env.pop("CODEX_SWITCH_LOG", None)
-            line = {"id": 1, "method": "thread/resume", "params": {"threadId": "fixture", "modelProvider": "old", "model": "model-a"}}
-            result = subprocess.run([str(bridge), "app-server"], input=json.dumps(line) + "\n", text=True,
+            resume = {"id": 1, "method": "thread/resume", "params": {"threadId": "fixture", "modelProvider": "old", "model": "model-a"}}
+            turn = {"id": 2, "method": "turn/start", "params": {"model": "model-a",
+                    "collaborationMode": {"mode": "default", "settings": {"model": "model-b"}}}}
+            messages = [resume, turn, resume]
+            result = subprocess.run([str(bridge), "app-server"], input="".join(json.dumps(x) + "\n" for x in messages), text=True,
                                     capture_output=True, timeout=20, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
             self.assertEqual(result.returncode, 0, result.stderr)
-            message = json.loads(result.stdout)
+            restored, submitted, message = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual(submitted, turn)
+            self.assertEqual(restored, message)
             self.assertEqual(message["params"]["threadId"], "fixture")
             self.assertEqual(message["params"]["modelProvider"], "launcher_custom")
-            self.assertEqual(last.read_text(encoding="utf-8"), "model-a")
+            self.assertEqual(last.read_text(encoding="utf-8"), "model-b")
 
     def test_resume_and_turn_fixed_model(self):
         with tempfile.TemporaryDirectory() as d:

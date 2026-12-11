@@ -1,5 +1,8 @@
 import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 from codex_provider_launcher.bridge import rewrite
 
 
@@ -26,8 +29,23 @@ class BridgeTests(unittest.TestCase):
 
     def test_personal_and_relay_do_not_override_turn_model(self):
         line = b'{"method":"turn/start","params":{"model":"example"}}\n'
-        self.assertEqual(rewrite(line, "launcher_custom"), line)
-        self.assertEqual(rewrite(line, "openai"), line)
+        with patch.dict("os.environ", {"CODEX_SWITCH_LAST_MODEL_FILE": ""}):
+            self.assertEqual(rewrite(line, "launcher_custom"), line)
+            self.assertEqual(rewrite(line, "openai"), line)
+
+    def test_only_submitted_relay_turns_update_last_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "last.txt"
+            path.write_text("saved", encoding="utf-8")
+            resume = b'{"method":"thread/resume","params":{"model":"default"}}\n'
+            turn = b'{"method":"turn/start","params":{"model":"default","collaborationMode":{"settings":{"model":"chosen"}}}}\n'
+            with patch.dict("os.environ", {"CODEX_SWITCH_LAST_MODEL_FILE": str(path)}):
+                rewrite(resume, "launcher_custom")
+                rewrite(turn, "openai")
+                self.assertEqual(path.read_text(encoding="utf-8"), "saved")
+                self.assertEqual(rewrite(turn, "launcher_custom"), turn)
+                rewrite(resume, "launcher_custom")
+                self.assertEqual(path.read_text(encoding="utf-8"), "chosen")
 
     def test_deepseek_preserves_pro_and_effort_and_model_less_turn(self):
         for method in ("thread/start", "thread/resume", "thread/fork", "turn/start"):

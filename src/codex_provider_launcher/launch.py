@@ -91,11 +91,12 @@ def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_
     secret = CredentialStore().get(profile.id) if profile else None
     if profile and not secret:
         raise RuntimeError("未找到服务密钥，请先保存到系统凭据库。")
+    resume_last_model = bool(profile and profile.kind == "responses" and profile.model == "last")
     if profile and profile.kind == "responses":
         candidates, native = list_models(profile, secret, cli)
         ids = {name for name, _ in candidates}
         selected = profile.model
-        if selected == "last":
+        if resume_last_model:
             try:
                 selected = (data_dir() / "last-models" / (profile.id + ".txt")).read_text(encoding="utf-8").strip()
             except OSError:
@@ -144,7 +145,7 @@ def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_
         if profile and profile.codex_catalog:
             if profile.kind != "responses":
                 raise ValueError("Codex 原生模型目录仅适用于 Responses 服务。")
-            catalog_path, catalog_models = fetch(profile, secret, cli)
+            catalog_path, catalog_models = fetch(profile, secret, cli, prefer_selected=resume_last_model)
         # Account display and Fast eligibility need the real saved login. A
         # loopback credential boundary keeps it out of every remote API request.
         personal_auth = bool(profile and profile.quota_compatibility and has_personal_auth(config_home))

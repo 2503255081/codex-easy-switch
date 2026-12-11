@@ -16,7 +16,7 @@ def self_test(report):
         os.environ["APPDATA"] = directory
         from codex_provider_launcher.app import Launcher
         from codex_provider_launcher.profiles import CredentialStore
-        from codex_provider_launcher.platforms import ensure_windows_bridge, system_powershell
+        from codex_provider_launcher import platforms
         from codex_provider_launcher.history import migrate_routes, restore_routes
         import keyring
         import subprocess
@@ -80,17 +80,27 @@ def self_test(report):
             app.select_mode()
             assert app.name_label.cget("text") == "按钮名称"
             assert app.custom_picker.current() == 0
-            bridge = ensure_windows_bridge()
-            assert bridge.read_bytes().startswith(b"MZ")
-            assert Path(directory) in bridge.parents
-            result = subprocess.run([system_powershell(), "-NoProfile", "-NonInteractive", "-Command", "[IntPtr]::Size"],
+            # Simulate cleanup of the packaged bridge before the first Codex launch.
+            bundled = Path(platforms.__file__).with_name("ProviderBridge.exe")
+            expected = bundled.read_bytes()
+            assert expected.startswith(b"MZ")
+            moved = bundled.with_suffix(".self-test")
+            bundled.rename(moved)
+            try:
+                bridge = platforms.ensure_windows_bridge()
+                assert bridge.read_bytes() == expected
+                assert Path(directory) in bridge.parents
+            finally:
+                moved.rename(bundled)
+            result = subprocess.run([platforms.system_powershell(), "-NoProfile", "-NonInteractive", "-Command", "[IntPtr]::Size"],
                                     capture_output=True, text=True, timeout=20,
                                     creationflags=subprocess.CREATE_NO_WINDOW)
             assert result.returncode == 0
             data = {"ok": True, "launcher_bits": struct.calcsize("P") * 8,
                     "powershell_bits": int(result.stdout.strip()) * 8,
                     "credential_backend": type(keyring.get_keyring()).__name__,
-                    "tk": True, "bridge_persisted": True, "history_routes": True}
+                    "tk": True, "bridge_persisted": True, "bridge_survives_temp_cleanup": True,
+                    "history_routes": True}
         finally:
             app.destroy()
             import logging

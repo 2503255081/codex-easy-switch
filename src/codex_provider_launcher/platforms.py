@@ -11,6 +11,16 @@ from pathlib import Path
 from .profiles import data_dir
 
 
+# Read the packaged bridge at startup. Temporary-file cleanup can remove the
+# one-file extraction directory while the launcher window is still open.
+_bundled_windows_bridge = None
+if os.name == "nt" and getattr(sys, "frozen", False):
+    try:
+        _bundled_windows_bridge = Path(__file__).with_name("ProviderBridge.exe").read_bytes()
+    except OSError:
+        pass  # Report a missing or unreadable bridge when the user clicks Launch.
+
+
 def system_powershell() -> str:
     """Use native PowerShell even from the x86 launcher on x64 Windows."""
     windows = Path(os.environ.get("WINDIR", "C:/Windows"))
@@ -48,11 +58,12 @@ def windows_runtime() -> tuple[Path, Path]:
 def ensure_windows_bridge() -> Path:
     if os.name != "nt":
         raise RuntimeError("Windows bridge is unavailable on this system")
-    bundled = Path(__file__).resolve().parent / "ProviderBridge.exe"
-    if getattr(sys, "frozen", False) and bundled.is_file():
+    if getattr(sys, "frozen", False):
+        raw = _bundled_windows_bridge
+        if raw is None:
+            raise RuntimeError("无法读取启动器内置的 Windows 桥接程序，请完全退出启动器后重新打开。")
         # Persist outside the one-file extraction folder: Codex outlives the launcher.
         from .config import atomic_write
-        raw = bundled.read_bytes()
         directory = data_dir() / "runtime"
         result = directory / ("bridge-" + hashlib.sha256(raw).hexdigest()[:16] + ".exe")
         if not result.exists() or result.read_bytes() != raw:

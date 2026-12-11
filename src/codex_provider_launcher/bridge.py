@@ -29,12 +29,20 @@ def rewrite(line: bytes, provider: str, fixed_model: str = "", allowed_models: l
         if not selected and isinstance(config, dict):
             selected = config.get("model")
         last_file = os.environ.get("CODEX_SWITCH_LAST_MODEL_FILE")
-        if provider == "launcher_custom" and not fixed_model and last_file and isinstance(selected, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}", selected):
-            try:
-                with open(last_file, "w", encoding="utf-8") as stream:
-                    stream.write(selected)
-            except OSError:
-                pass
+        if not is_thread and provider == "launcher_custom" and not fixed_model and last_file:
+            # A thread restored at startup can carry a stale model. Only remember
+            # submitted turns, preferring the effective collaboration-mode model.
+            collaboration = params.get("collaborationMode")
+            settings = collaboration.get("settings") if isinstance(collaboration, dict) else None
+            mode_model = settings.get("model") if isinstance(settings, dict) else None
+            remembered = mode_model if isinstance(mode_model, str) and mode_model else selected
+            if isinstance(remembered, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", remembered):
+                from pathlib import Path
+                from .config import atomic_write
+                try:
+                    atomic_write(Path(last_file), remembered.encode("utf-8"))
+                except OSError:
+                    pass
         if not is_thread and not fixed_model:
             return line
         if fixed_model and (selected is not None or is_thread):
