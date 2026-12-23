@@ -33,3 +33,25 @@ class WindowsRuntimeTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "不完整"):
                 platforms.windows_runtime()
+
+    def test_package_identity_uses_only_main_execution_alias(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"LOCALAPPDATA": d}):
+            package = Path(d) / "OpenAI.Codex_1_x64__publisher"
+            package.mkdir()
+            desktop = package / "app/ChatGPT.exe"
+            manifest = package / "AppxManifest.xml"
+            manifest.write_text('<Package xmlns="urn:app" xmlns:a="urn:alias"><Applications>'
+                                '<Application Id="Skydive"><a:ExecutionAlias Alias="other.exe"/></Application>'
+                                '<Application Id="App"><a:ExecutionAlias Alias="chatgpt-desktop.exe"/></Application>'
+                                '</Applications></Package>')
+            expected = Path(d) / "Microsoft/WindowsApps/OpenAI.Codex_publisher/chatgpt-desktop.exe"
+            with self.assertRaises(RuntimeError):
+                platforms.windows_app_entry(package, desktop)
+            expected.parent.mkdir(parents=True)
+            expected.write_bytes(b"not an alias")
+            with self.assertRaises(RuntimeError):
+                platforms.windows_app_entry(package, desktop)
+            with patch.object(Path, "lstat", return_value=SimpleNamespace(st_reparse_tag=0x8000001B)):
+                self.assertEqual(platforms.windows_app_entry(package, desktop), expected)
+            manifest.write_text('<Package><Applications><Application Id="App"/></Applications></Package>')
+            self.assertEqual(platforms.windows_app_entry(package, desktop), desktop)

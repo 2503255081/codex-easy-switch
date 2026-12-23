@@ -33,6 +33,20 @@ def default_model(candidates: list[tuple[str, dict]]) -> str:
     return next((name for name, item in available if item.get("is_default") or item.get("isDefault")), available[0][0])
 
 
+def bypass_loopback_proxy(env: dict[str, str]) -> None:
+    """Keep Desktop's local API requests off the system HTTP proxy."""
+    hosts = []
+    for name in ("NO_PROXY", "no_proxy"):
+        hosts.extend(item.strip() for item in env.get(name, "").split(",") if item.strip())
+    hosts.extend(("127.0.0.1", "localhost", "::1"))
+    bypass = ",".join(dict.fromkeys(hosts))
+    env["NO_PROXY"] = bypass
+    if os.name != "nt":
+        env["no_proxy"] = bypass
+    else:
+        env.pop("no_proxy", None)
+
+
 def has_personal_auth(config_home: Path) -> bool:
     """Detect an existing ChatGPT login without printing or copying credentials."""
     try:
@@ -174,6 +188,8 @@ def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_
         if profile:
             logger().info("OpenAI authentication enabled for provider=%s quota_compatibility=%s", personal_auth, profile.quota_compatibility)
         env = clean_env()
+        if account_relay or adapter:
+            bypass_loopback_proxy(env)
         env["CODEX_SWITCH_REAL_CLI"] = str(cli)
         env["CODEX_SWITCH_PROVIDER"] = "launcher_custom" if profile else "openai"
         if profile and profile.kind == "responses":

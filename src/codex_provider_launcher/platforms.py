@@ -29,6 +29,36 @@ def system_powershell() -> str:
     return str(native if native.is_file() else standard)
 
 
+def windows_app_entry(package: Path, desktop: Path) -> Path:
+    """Use the package-scoped execution alias so Windows supplies MSIX identity."""
+    manifest = package / "AppxManifest.xml"
+    if not manifest.is_file():
+        return desktop
+    from xml.etree import ElementTree
+    apps = ElementTree.parse(manifest).findall("./{*}Applications/{*}Application")
+    for app in apps:
+        if app.get("Id") != "App":
+            continue
+        aliases = {node.get("Alias") for node in app.iterfind(".//{*}ExecutionAlias")}
+        if "chatgpt-desktop.exe" not in aliases:
+            break
+        # Never search PATH or pass provider credentials to an ordinary EXE.
+        publisher = package.name.rsplit("_", 1)[-1]
+        if not publisher.isalnum() or not package.name.startswith("OpenAI.Codex_"):
+            raise RuntimeError("无法识别 Codex 程序包。")
+        alias = (Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WindowsApps" /
+                 ("OpenAI.Codex_" + publisher) / "chatgpt-desktop.exe")
+        try:
+            if getattr(alias.lstat(), "st_reparse_tag", 0) == 0x8000001B:  # IO_REPARSE_TAG_APPEXECLINK
+                return alias
+        except OSError:
+            pass
+        raise RuntimeError("Codex 启动别名不可用。请在 Windows 设置的“应用执行别名”中启用 chatgpt-desktop.exe，或修复 Codex 安装。")
+    if any(app.get("Id") == "Skydive" for app in apps):
+        raise RuntimeError("当前 Codex 安装缺少桌面启动别名，请修复或更新 Codex。")
+    return desktop  # Legacy packages without Skydive.
+
+
 def windows_runtime() -> tuple[Path, Path]:
     if os.name != "nt":
         raise RuntimeError("此操作只适用于 Windows。")
@@ -42,6 +72,7 @@ def windows_runtime() -> tuple[Path, Path]:
     bundled = package / "app" / "resources" / "codex.exe"
     if not app.is_file() or not bundled.is_file():
         raise RuntimeError("Codex Desktop 安装目录不完整。")
+    app = windows_app_entry(package, app)
     digest = hashlib.sha256(bundled.read_bytes()).digest()
     root = Path(os.environ["LOCALAPPDATA"]) / "OpenAI" / "Codex" / "bin"
     for cli in root.glob("*/codex.exe"):
