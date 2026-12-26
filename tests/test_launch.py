@@ -7,11 +7,69 @@ from unittest.mock import patch
 
 import tomlkit
 from codex_provider_launcher import launch
+from codex_provider_launcher.catalog import ModelDirectory
 from codex_provider_launcher.profiles import new_profile
 
 
 @unittest.skipUnless(os.name == "nt", "desktop launch orchestration mock currently covers Windows")
 class LaunchTests(unittest.TestCase):
+    def test_native_relay_verifies_before_save_then_uses_same_route_on_timeout(self):
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        import io
+        from codex_provider_launcher import catalog, config, model_directory
+        with tempfile.TemporaryDirectory() as d, ExitStack() as stack:
+            root = Path(d)
+            home, data = root / "home", root / "data"
+            home.mkdir()
+            original = b'model="personal"\n'
+            path = home / "config.toml"
+            path.write_bytes(original)
+            profile = new_profile("fixture", "responses", "https://example.com/v1", "last")
+            last = data / "last-models" / (profile.id + ".txt")
+            last.parent.mkdir(parents=True)
+            last.write_text("model-b")
+            stack.enter_context(patch.dict(os.environ, {"CODEX_HOME": str(home)}))
+            for mod in (launch, config, catalog, model_directory):
+                stack.enter_context(patch.object(mod, "data_dir", return_value=data))
+            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli"),
+                                "ensure_windows_bridge": root / "bridge"}.items():
+                stack.enter_context(patch.object(launch, name, return_value=value))
+            stack.enter_context(patch.object(launch.CredentialStore, "get", return_value="fixture-key"))
+            stack.enter_context(patch.object(launch.subprocess, "run",
+                return_value=SimpleNamespace(returncode=0, stdout="codex-cli 1.0")))
+            child = stack.enter_context(patch.object(launch.subprocess, "Popen"))
+            validate = stack.enter_context(patch.object(launch, "validate"))
+            get = stack.enter_context(patch.object(model_directory, "build_api_opener")).return_value.open
+            models = [{"slug": "model-a", "visibility": "list", "priority": 0},
+                      {"slug": "model-b", "visibility": "list", "priority": 1},
+                      {"slug": "hidden", "visibility": "hide", "priority": 2}]
+            def reply():
+                f = io.BytesIO(json.dumps({"models": models}).encode())
+                f.headers = {}
+                return f
+            get.side_effect = [reply(), reply(), TimeoutError()]
+            validate.return_value = {3: {"data": []}}
+            with self.assertRaisesRegex(ValueError, "不一致"):
+                launch.launch(profile, "", "", "")
+            self.assertEqual(path.read_bytes(), original)
+            self.assertFalse((data / "model-cache").exists())
+            child.assert_not_called()
+            validate.return_value = {3: {"data": [{"id": m["slug"], "hidden": m["visibility"] != "list"} for m in models]}}
+            notices = []
+            launch.launch(profile, "", "", "", notice=notices.append)
+            self.assertEqual(notices, [])
+            self.assertEqual(len(list((data / "model-cache").glob("*.json"))), 1)
+            launch.launch(profile, "", "", "", notice=notices.append)
+            self.assertEqual(len(notices), 1)
+            self.assertEqual(get.call_count, 3)
+            self.assertEqual(validate.call_count, 3)
+            self.assertEqual(child.call_count, 2)
+            doc = tomlkit.parse(path.read_text("utf-8"))
+            self.assertEqual((doc["model_provider"], doc["model"]), ("launcher_custom", "model-b"))
+            self.assertEqual(doc["model_providers"]["launcher_custom"]["base_url"], profile.base_url)
+            self.assertEqual(child.call_args.kwargs["env"]["CODEX_LAUNCHER_API_KEY"], "fixture-key")
+
     def test_automatic_model_does_not_pick_non_chat_endpoints(self):
         candidates = [("omni-moderation-2024-09-26", {}), ("text-embedding-3-small", {}),
                       ("gpt-audio", {}), ("gpt-chat", {})]
@@ -35,7 +93,7 @@ class LaunchTests(unittest.TestCase):
             for name,value in {'is_desktop_running':False,'windows_runtime':(root/'app',root/'cli'),
                                'ensure_windows_bridge':root/'bridge','data_dir':root/'data','validate':{}}.items():
                 stack.enter_context(patch.object(launch,name,return_value=value))
-            stack.enter_context(patch.object(launch,'list_models',return_value=([('relay-model',{})],False)))
+            stack.enter_context(patch.object(launch,'load_directory',return_value=ModelDirectory([('relay-model',{})])))
             stack.enter_context(patch.object(launch.CredentialStore,'get',return_value='fixture-key'))
             stack.enter_context(patch.object(launch.subprocess,'Popen',side_effect=OSError('fixture launch failure')))
             with self.assertRaises(OSError):launch.launch(profile,'','','')
@@ -109,7 +167,7 @@ class LaunchTests(unittest.TestCase):
                  patch.object(launch, "ensure_windows_bridge", return_value=root / "bridge.exe"), \
                  patch.object(launch, "data_dir", return_value=data), \
                  patch.object(launch, "validate"), \
-                 patch.object(launch, "list_models", return_value=([("relay-model", {})], False)), \
+                 patch.object(launch, "load_directory", return_value=ModelDirectory([("relay-model", {})])), \
                  patch.object(launch.CredentialStore, "get", return_value="fixture-only-key"), \
                  patch.object(launch.subprocess, "Popen", side_effect=fake_popen):
                 launch.launch(profile, "", "", "")
@@ -203,7 +261,7 @@ class LaunchTests(unittest.TestCase):
                                 "ensure_windows_bridge": root / "bridge", "data_dir": root / "data", "validate": {}}.items():
                 stack.enter_context(patch.object(launch, name, return_value=value))
             stack.enter_context(patch.object(launch.CredentialStore, "get", return_value="fixture-key"))
-            stack.enter_context(patch.object(launch, "list_models", return_value=([("model-a", {"is_default": True}), ("model-b", {})], False)))
+            stack.enter_context(patch.object(launch, "load_directory", return_value=ModelDirectory([("model-a", {"is_default": True}), ("model-b", {})])))
             popen = stack.enter_context(patch.object(launch.subprocess, "Popen"))
             launch.launch(profile, "", "", "")
             config = tomlkit.parse((root / "config.toml").read_text())

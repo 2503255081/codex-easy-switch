@@ -13,7 +13,7 @@ from filelock import FileLock
 
 from .adapter import ChatAdapter
 from .diagnostics import logger
-from .catalog import deepseek_catalog, fixed_catalog, list_models, fetch, verify, reasoning_levels
+from .catalog import deepseek_catalog, fixed_catalog, load_directory, native_catalog, verify, reasoning_levels
 from .config import atomic_write, candidate, commit
 from .platforms import ensure_windows_bridge, find_linux_desktop, find_mac_desktop, find_posix_cli, is_desktop_running, posix_bridge, windows_runtime
 from .probe import clean_env, validate
@@ -57,7 +57,8 @@ def has_personal_auth(config_home: Path) -> bool:
         return False
 
 
-def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_path: str, isolate_catalog: bool = False):
+def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_path: str,
+           isolate_catalog: bool = False, *, notice=None):
     logger().info("launch requested mode=%s isolate_catalog=%s", profile.kind if profile else "personal", isolate_catalog)
     if is_desktop_running():
         raise RuntimeError("请先正常退出所有 Codex Desktop 窗口，然后再次启动；未修改配置。")
@@ -106,8 +107,14 @@ def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_
     if profile and not secret:
         raise RuntimeError("未找到服务密钥，请先保存到系统凭据库。")
     resume_last_model = bool(profile and profile.kind == "responses" and profile.model == "last")
+    directory = None
     if profile and profile.kind == "responses":
-        candidates, native = list_models(profile, secret, cli)
+        directory = load_directory(profile, secret, cli, for_launch=True)
+        candidates, native = directory.candidates, bool(directory.native_models)
+        if directory.cached:
+            logger().warning("using recently verified model list after network failure; route unchanged")
+            if notice:
+                notice("网络异常，已沿用最近验证的模型列表。")
         ids = {name for name, _ in candidates}
         selected = profile.model
         if resume_last_model:
@@ -157,9 +164,9 @@ def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_
         if profile and profile.kind == "fixed_responses":
             catalog_path, catalog_models = fixed_catalog(profile.model, profile.name, profile.models, profile.provider)
         if profile and profile.codex_catalog:
-            if profile.kind != "responses":
+            if not directory or not directory.native_models:
                 raise ValueError("Codex 原生模型目录仅适用于 Responses 服务。")
-            catalog_path, catalog_models = fetch(profile, secret, cli, prefer_selected=resume_last_model)
+            catalog_path, catalog_models = native_catalog(profile, directory.native_models, prefer_selected=resume_last_model)
         # Account display and Fast eligibility need the real saved login. A
         # loopback credential boundary keeps it out of every remote API request.
         personal_auth = bool(profile and profile.quota_compatibility and has_personal_auth(config_home))
@@ -215,6 +222,8 @@ def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_
                 logger().info("selected model Fast option available=%s", any(
                     isinstance(item, dict) and (item.get("id") in ("fast", "priority") or str(item.get("name", "")).lower() == "fast")
                     for item in tiers))
+            if directory:
+                directory.save_verified()
         # Serialize config/index writes and process creation across launcher instances.
         with FileLock(str(config_home / ".codex-launcher-start.lock"), timeout=5):
             if is_desktop_running():

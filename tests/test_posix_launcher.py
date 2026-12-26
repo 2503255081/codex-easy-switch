@@ -8,6 +8,7 @@ from unittest.mock import patch
 from contextlib import ExitStack
 
 from codex_provider_launcher import platforms
+from codex_provider_launcher.catalog import ModelDirectory
 
 
 @unittest.skipIf(os.name == "nt", "POSIX bridge integration")
@@ -73,7 +74,7 @@ class PosixLauncherTests(unittest.TestCase):
             for name, value in {"is_desktop_running": False, "find_linux_desktop": desktop,
                                 "find_posix_cli": cli, "posix_bridge": root / "bridge",
                                 "data_dir": root / "data", "validate": {},
-                                "list_models": ([("sample-model", {})], False)}.items():
+                                "load_directory": ModelDirectory([("sample-model", {})])}.items():
                 stack.enter_context(patch.object(launch, name, return_value=value))
             stack.enter_context(patch.object(launch.CredentialStore, "get", return_value="fixture-key"))
             popen = stack.enter_context(patch.object(launch.subprocess, "Popen"))

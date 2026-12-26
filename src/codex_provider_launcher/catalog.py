@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import copy
 import json
 import re
@@ -11,9 +12,11 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 
 from .config import atomic_write
+from .model_directory import VerifiedDirectory, read_models
 from .probe import clean_env
 from .profiles import Profile, data_dir
 from .network import build_api_opener
@@ -37,6 +40,8 @@ def connection_error(exc: Exception) -> str:
     reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
     if isinstance(reason, (TimeoutError, socket.timeout)):
         return "连接超时，请检查网络或中转站响应速度后重试。"
+    if isinstance(reason, (http.client.IncompleteRead, ssl.SSLEOFError)):
+        return "模型列表传输中断，请检查网络或代理后重试。"
     if isinstance(reason, socket.gaierror):
         return "域名解析失败，请检查网络和 DNS。"
     if isinstance(reason, ssl.SSLCertVerificationError):
@@ -202,9 +207,27 @@ def test_responses(profile: Profile, key: str) -> None:
         raise ValueError("服务返回的数据不是有效的 Responses JSON。") from exc
 
 
-def list_models(profile: Profile, key: str, cli: Path, opencodex_header: bool = True) -> tuple[list[tuple[str, dict]], bool]:
-    """Read visible models without sending an inference request."""
+@dataclass
+class ModelDirectory:
+    candidates: list[tuple[str, dict]]
+    native_models: list[dict] | None = None
+    cache: VerifiedDirectory | None = None
+    cached: bool = False
+
+    def save_verified(self) -> None:
+        if self.cached or not self.cache:
+            return
+        if self.native_models:
+            self.cache.save(self.native_models)
+        else:
+            self.cache.discard()
+
+
+def load_directory(profile: Profile, key: str, cli: Path | None, *, opencodex_header: bool = True,
+                   for_launch: bool = False) -> ModelDirectory:
+    """Keep hidden native entries alongside the selectable subset from a single GET."""
     url = profile.base_url + "/models"
+    cache = None
     if opencodex_header:
         version = subprocess.run([str(cli), "--version"], capture_output=True, text=True, timeout=10,
                                  env=clean_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -212,17 +235,14 @@ def list_models(profile: Profile, key: str, cli: Path, opencodex_header: bool = 
         if version.returncode or not match:
             raise RuntimeError("无法读取 Codex 版本，未更改配置。")
         url += "?" + urllib.parse.urlencode({"client_version": match.group(1)})
+        if for_launch:
+            cache = VerifiedDirectory(profile, key, match.group(1))
     headers = {"Authorization": "Bearer " + key, "Accept": "application/json"}
     if opencodex_header:
         headers["x-opencodex-api-key"] = key
-    req = urllib.request.Request(url, headers=headers)
     try:
-        with build_api_opener().open(req, timeout=30) as response:
-            raw = response.read(4 * 1024 * 1024 + 1)
-        if len(raw) > 4 * 1024 * 1024:
-            raise ValueError("模型列表过大。")
-        document = json.loads(raw)
-    except (urllib.error.URLError, OSError) as exc:
+        document, cached = read_models(url, headers, cache)
+    except (OSError, http.client.HTTPException) as exc:
         raise RuntimeError("无法读取模型列表：" + connection_error(exc) + " 配置未修改。") from exc
     except ValueError as exc:
         raise RuntimeError("模型列表格式无效或过大，配置未修改。") from exc
@@ -244,7 +264,13 @@ def list_models(profile: Profile, key: str, cli: Path, opencodex_header: bool = 
     candidates = [(name, item) for name, item in candidates if not (name.endswith("--fast") and name[:-6] in ids)]
     if not candidates:
         raise ValueError("中转站没有可用的可见模型，配置未修改。")
-    return candidates, native
+    return ModelDirectory(candidates, items if native else None, cache, cached)
+
+
+def list_models(profile: Profile, key: str, cli: Path | None, opencodex_header: bool = True) -> tuple[list[tuple[str, dict]], bool]:
+    """Settings connection tests always require a live response."""
+    directory = load_directory(profile, key, cli, opencodex_header=opencodex_header)
+    return directory.candidates, bool(directory.native_models)
 
 
 def discover(profile: Profile, key: str, cli: Path, preferred: str = "") -> tuple[str, bool]:
@@ -257,22 +283,7 @@ def discover(profile: Profile, key: str, cli: Path, preferred: str = "") -> tupl
     return candidates[0][0], native
 
 
-def fetch(profile: Profile, key: str, cli: Path, *, prefer_selected: bool = False) -> tuple[Path, list[dict]]:
-    version = subprocess.run([str(cli), "--version"], capture_output=True, text=True, timeout=10,
-                             env=clean_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    match = re.match(r"^codex-cli\s+(\S+)", version.stdout.strip())
-    if version.returncode or not match:
-        raise RuntimeError("无法读取当前 Codex CLI 版本，模型列表未更改。")
-    url = profile.base_url + "/models?" + urllib.parse.urlencode({"client_version": match.group(1)})
-    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key, "x-opencodex-api-key": key, "Accept": "application/json"})
-    try:
-        with build_api_opener().open(req, timeout=30) as response:
-            raw = response.read(4 * 1024 * 1024 + 1)
-    except (urllib.error.URLError, OSError) as exc:
-        raise RuntimeError("读取模型目录失败：" + connection_error(exc) + " 配置未修改。") from exc
-    if len(raw) > 4 * 1024 * 1024:
-        raise ValueError("服务返回的模型目录过大。")
-    models = json.loads(raw).get("models")
+def native_catalog(profile: Profile, models: list[dict], *, prefer_selected: bool = False) -> tuple[Path, list[dict]]:
     if not isinstance(models, list) or not 0 < len(models) <= 1000:
         raise ValueError("服务没有返回有效的 Codex 模型目录。")
     entries = {}
@@ -289,10 +300,8 @@ def fetch(profile: Profile, key: str, cli: Path, *, prefer_selected: bool = Fals
         # Desktop uses the first visible model by priority for model/list's
         # isDefault flag, independently of the model in config.toml.
         first_priority = min(m["priority"] for m in models if m["visibility"] == "list")
-        for model in models:
-            if model["slug"] == profile.model:
-                model["priority"] = first_priority - 1
-                break
+        # Preserve the server's priorities in the verified cache.
+        models = [dict(m, priority=first_priority - 1) if m["slug"] == profile.model else m for m in models]
     raw = json.dumps({"models": models}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     path = data_dir() / "catalogs" / ("catalog-" + hashlib.sha256(raw).hexdigest() + ".json")
     if path.exists() and path.read_bytes() != raw:

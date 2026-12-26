@@ -717,20 +717,22 @@ class Launcher(tk.Tk):
         self.active_profile = profile
         for button in self.launch_buttons:
             button.configure(state="disabled")
-        self.status.set("正在检查配置并启动，请稍候……")
+        needs_models = profile and profile.kind == "responses"
+        self.status.set("正在读取中转站模型列表并检查配置……" if needs_models else "正在检查配置并启动，请稍候……")
         def worker():
+            notices = []
             try:
-                _, adapter = launch(profile, "", "", "", isolate)
+                _, adapter = launch(profile, "", "", "", isolate, notice=notices.append)
             except Exception as exc:
                 import traceback
                 logger().error("launch failed: %s", traceback.format_exc())
                 message = str(exc)
                 self.after(0, lambda: self.finish(None, message))
             else:
-                self.after(0, lambda: self.finish(adapter, None))
+                self.after(0, lambda: self.finish(adapter, None, "".join(notices)))
         threading.Thread(target=worker, daemon=True).start()
 
-    def finish(self, adapter, error):
+    def finish(self, adapter, error, notice=""):
         self.busy = False
         for button in self.launch_buttons:
             button.configure(state="normal")
@@ -743,9 +745,9 @@ class Launcher(tk.Tk):
             return
         if adapter:
             self.adapters.append(adapter)
-            self.status.set("已发出启动请求；使用本地协议适配器期间请保持本窗口打开。")
+            self.status.set(notice + "已发出启动请求，请保持本窗口打开。")
         else:
-            self.status.set("已发出启动请求。")
+            self.status.set(notice + "已发出启动请求。")
         logger().info("launch action completed")
 
     def close(self):
