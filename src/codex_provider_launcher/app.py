@@ -21,6 +21,7 @@ from .catalog import list_models, list_bailian_authorized, test_responses, reaso
 from .profiles import CredentialStore, ProfileStore, data_dir, new_profile, normalize_url
 from . import __version__
 from .updates import check_update, INTERVAL
+from .upload import compression_enabled, set_compression
 
 
 # Public documentation examples, not a claim of account entitlement.
@@ -74,6 +75,7 @@ class Launcher(tk.Tk):
         self.connection_status = tk.StringVar()
         self.visible = tk.BooleanVar(value=True)
         self.quota_compatibility = tk.BooleanVar(value=False)
+        self.gzip_uploads = tk.BooleanVar(value=False)
         self.plan = tk.StringVar(value="按量 API")
         self.qianwen_plan = tk.StringVar(value="按量 API")
         self.more_models = tk.StringVar()
@@ -283,6 +285,8 @@ class Launcher(tk.Tk):
         self.visible_check.pack(anchor="w", pady=(10, 0))
         self.quota_check = ttk.Checkbutton(frame, text="同时显示个人账号额度", variable=self.quota_compatibility)
         self.quota_check.pack(anchor="w", pady=(5, 0))
+        self.gzip_check = ttk.Checkbutton(self.form, text="本机转发时压缩大请求（需服务支持 gzip）",
+                                          variable=self.gzip_uploads)
         self.quota_note = ttk.Label(frame, text="通过本机转发使用独立密钥，个人额度仅供查看；请保持启动器运行。", wraplength=420)
         self.quota_note.pack(anchor="w", pady=(5, 0))
         ttk.Button(frame, text="保存设置", command=self.save_settings).pack(fill="x", pady=(12, 0))
@@ -330,6 +334,10 @@ class Launcher(tk.Tk):
         prior = self.existing(mode)
         self.visible.set(prior.visible if prior else True)
         self.quota_compatibility.set(prior.quota_compatibility if prior else True)
+        self.gzip_check.grid_forget()
+        self.gzip_uploads.set(bool(mode == "relay" and prior and compression_enabled(prior)))
+        if mode == "relay":
+            self.gzip_check.grid(row=8, column=1, sticky="w", pady=3)
         self.key.set("")
         self.connection_status.set("")
         self.model_details = {}
@@ -684,6 +692,8 @@ class Launcher(tk.Tk):
         self.vault.put(profile.id, secret)
         updated = [p for p in self.profiles if p.id != profile.id] + [profile]
         self.store.save(updated)
+        if mode == "relay" and hasattr(self, "gzip_uploads"):
+            set_compression(profile, self.gzip_uploads.get())
         self.profiles = updated
         if mode == "relay" and hasattr(self, "custom_selected_id"):
             self.custom_selected_id = profile.id

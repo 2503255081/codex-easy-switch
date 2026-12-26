@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -15,6 +16,7 @@ import urllib.request
 from .diagnostics import logger, protect
 from .network import build_api_opener
 from .profiles import Profile
+from .upload import MAX_BODY, compression_enabled, prepare_upload
 
 
 class AccountRelay:
@@ -26,6 +28,7 @@ class AccountRelay:
     def __init__(self, profile: Profile, secret: str, config_home: Path):
         profile.validate()
         self.profile, self.secret, self.config_home = profile, secret, config_home
+        self.compress = compression_enabled(profile)
         self.master = "launcher-" + secrets.token_hex(32)
         self.server = self.thread = None
         self.url = None
@@ -76,20 +79,40 @@ class AccountRelay:
                 if self.headers.get("Origin") is not None or not owner.authenticated(self.headers.get("Authorization", "")):
                     self.error(401, "Local relay authentication failed.")
                     return
-                if self.headers.get("Transfer-Encoding"):
+                if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
                     self.error(400, "A bounded Content-Length is required.")
                     return
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    if not 0 < length <= 64 * 1024 * 1024:
-                        raise ValueError()
-                    raw = self.rfile.read(length)
-                    document = json.loads(raw)
-                    if not isinstance(document, dict):
-                        raise ValueError()
-                except (ValueError, OSError):
-                    self.error(400, "Invalid or oversized inference request.")
+                if self.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+                    self.error(415, "Unsupported local request encoding.")
                     return
+                value = self.headers["Content-Length"].strip()
+                if not re.fullmatch(r"[0-9]{1,18}", value) or not int(value):
+                    self.error(400, "Invalid Content-Length.")
+                    return
+                length = int(value)
+                if length > MAX_BODY:
+                    logger().warning("relay upload rejected bytes=%d limit=%d", length, MAX_BODY)
+                    self.error(413, f"Request is {length} bytes. Local limit is 128 MiB. Compact the conversation or start a new one.")
+                    return
+                self.close_connection = True
+                self.connection.settimeout(600)
+                try:
+                    with prepare_upload(self.rfile, length, owner.compress) as upload:
+                        body, size, compressed, metadata = upload
+                        logger().info("relay upload bytes=%d wire_bytes=%d gzip=%s", length, size, compressed)
+                        self.forward(suffix, body, size, compressed, metadata)
+                except (ValueError, RecursionError):
+                    logger().warning("invalid local JSON request bytes=%d", length)
+                    self.error(400, "Invalid or incomplete JSON inference request.")
+                except TimeoutError:
+                    self.error(408, "Timed out reading the local request body.")
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    return
+                except OSError as exc:
+                    logger().warning("local upload staging failed type=%s", type(exc).__name__)
+                    self.error(507, "Could not buffer request. Check temporary storage and available disk space.")
+
+            def forward(self, suffix, body, size, compressed, document):
                 # Copy a bounded allowlist, never account credentials, cookies,
                 # arbitrary upstream URLs or identity-bearing account headers.
                 allowed = {"accept", "content-type", "openai-beta", "version", "originator", "session_id", "conversation_id",
@@ -97,7 +120,10 @@ class AccountRelay:
                 headers = {k: v for k, v in self.headers.items() if k.lower() in allowed}
                 headers.update({"Authorization": "Bearer " + owner.secret,
                                 "x-opencodex-api-key": owner.secret, "Accept-Encoding": "identity"})
-                request = urllib.request.Request(owner.profile.base_url + suffix, data=raw, headers=headers, method="POST")
+                headers["Content-Length"] = str(size)
+                if compressed:
+                    headers["Content-Encoding"] = "gzip"
+                request = urllib.request.Request(owner.profile.base_url + suffix, data=body, headers=headers, method="POST")
                 started = False
                 try:
                     try:
@@ -127,9 +153,7 @@ class AccountRelay:
                         while chunk := upstream.read1(65536):
                             self.wfile.write(chunk)
                             self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-                except (OSError, urllib.error.URLError) as exc:
+                except (OSError, http.client.HTTPException, ValueError) as exc:
                     logger().warning("local relay upstream unavailable type=%s", type(exc).__name__)
                     if not started:
                         self.error(502, "The selected API endpoint is unavailable; no personal-account fallback was attempted.")
