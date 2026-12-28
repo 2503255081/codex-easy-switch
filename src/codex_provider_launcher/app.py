@@ -54,6 +54,13 @@ def doubao_migration_models(profile):
 class Launcher(tk.Tk):
     def __init__(self, *, check_updates=True):
         super().__init__()
+        if sys.platform == "win32":
+            icon = Path(__file__).with_name("switch.ico")
+            if icon.is_file():
+                try:
+                    self.iconbitmap(default=str(icon))
+                except tk.TclError:
+                    pass
         self.title("Codex 启动器")
         self.geometry("500x390")
         self.minsize(460, 360)

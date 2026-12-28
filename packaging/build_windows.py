@@ -15,8 +15,10 @@ compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework" / "v4.0.30
 bridge = work / "ProviderBridge.exe"
 subprocess.run([str(compiler), "/nologo", "/target:exe", "/platform:anycpu", "/reference:System.Web.Extensions.dll",
                 "/out:" + str(bridge), str(root / "src/codex_provider_launcher/ProviderBridge.cs")], check=True)
+icon = root / "src/codex_provider_launcher/switch.ico"
 name = "Codex-Provider-Launcher-Windows-" + arch
 subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
+                "--icon", str(icon), "--add-data", str(icon) + ";codex_provider_launcher",
                 "--name", name, "--distpath", str(root / "dist"), "--workpath", str(work / "pyinstaller"),
                 "--specpath", str(work), "--paths", str(root / "src"),
                 "--hidden-import", "keyring.backends.Windows", "--collect-submodules", "win32ctypes",
