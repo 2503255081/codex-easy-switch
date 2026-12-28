@@ -32,7 +32,7 @@ class LaunchTests(unittest.TestCase):
             stack.enter_context(patch.dict(os.environ, {"CODEX_HOME": str(home)}))
             for mod in (launch, config, catalog, model_directory):
                 stack.enter_context(patch.object(mod, "data_dir", return_value=data))
-            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli"),
+            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli", root / "ChatGPT.exe"),
                                 "ensure_windows_bridge": root / "bridge"}.items():
                 stack.enter_context(patch.object(launch, name, return_value=value))
             stack.enter_context(patch.object(launch.CredentialStore, "get", return_value="fixture-key"))
@@ -90,7 +90,7 @@ class LaunchTests(unittest.TestCase):
             view_path.write_bytes(original_view)
             profile=new_profile('fixture','responses','https://example.com/v1','relay-model')
             stack.enter_context(patch.dict(os.environ, {'CODEX_HOME':str(root)}))
-            for name,value in {'is_desktop_running':False,'windows_runtime':(root/'app',root/'cli'),
+            for name,value in {'is_desktop_running':False,'windows_runtime':(root/'app',root/'cli',root/'app'),
                                'ensure_windows_bridge':root/'bridge','data_dir':root/'data','validate':{}}.items():
                 stack.enter_context(patch.object(launch,name,return_value=value))
             stack.enter_context(patch.object(launch,'load_directory',return_value=ModelDirectory([('relay-model',{})])))
@@ -114,7 +114,7 @@ class LaunchTests(unittest.TestCase):
             profile = new_profile("DeepSeek", "deepseek", "https://api.deepseek.com", "deepseek-flash")
             profile.quota_compatibility = True
             stack.enter_context(patch.dict(os.environ, {"CODEX_HOME": str(root)}))
-            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli"),
+            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli", root / "ChatGPT.exe"),
                                 "ensure_windows_bridge": root / "bridge", "data_dir": root / "data",
                                 "deepseek_catalog": (root / "data" / "catalogs" / "catalog-fixture.json", None), "validate": {}}.items():
                 stack.enter_context(patch.object(launch, name, return_value=value))
@@ -163,7 +163,7 @@ class LaunchTests(unittest.TestCase):
                 return object()
             with patch.dict(os.environ, {"CODEX_HOME": str(home)}), \
                  patch.object(launch, "is_desktop_running", return_value=False), \
-                 patch.object(launch, "windows_runtime", return_value=(root / "desktop.exe", root / "cli.exe")), \
+                 patch.object(launch, "windows_runtime", return_value=(root / "desktop.exe", root / "cli.exe", root / "desktop.exe")), \
                  patch.object(launch, "ensure_windows_bridge", return_value=root / "bridge.exe"), \
                  patch.object(launch, "data_dir", return_value=data), \
                  patch.object(launch, "validate"), \
@@ -190,7 +190,7 @@ class LaunchTests(unittest.TestCase):
             profile = new_profile("豆包", "fixed_responses", "https://example.com/v1", "doubao-a")
             profile.models = ["doubao-a", "doubao-b"]
             stack.enter_context(patch.dict(os.environ, {"CODEX_HOME": str(root)}))
-            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli"),
+            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli", root / "ChatGPT.exe"),
                                 "ensure_windows_bridge": root / "bridge", "data_dir": root / "data",
                                 "fixed_catalog": (root / "catalog.json", None), "validate": {}}.items():
                 stack.enter_context(patch.object(launch, name, return_value=value))
@@ -198,6 +198,8 @@ class LaunchTests(unittest.TestCase):
             popen = stack.enter_context(patch.object(launch.subprocess, "Popen"))
             launch.launch(profile, "", "", "")
             env = popen.call_args.kwargs["env"]
+            self.assertEqual(popen.call_args.args[0], [str(root / "ChatGPT.exe")])
+            self.assertEqual(popen.call_args.kwargs["executable"], str(root / "app"))
             self.assertEqual(env["CODEX_SWITCH_FIXED_MODEL"], "doubao-a")
             self.assertEqual(json.loads(env["CODEX_SWITCH_ALLOWED_MODELS"]), ["doubao-a", "doubao-b"])
 
@@ -208,7 +210,7 @@ class LaunchTests(unittest.TestCase):
             (root / "config.toml").write_text('model="personal-model"\n')
             profile = new_profile("DeepSeek", "deepseek", "https://api.deepseek.com", "deepseek-v4-pro")
             stack.enter_context(patch.dict(os.environ, {"CODEX_HOME": str(root)}))
-            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli"),
+            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli", root / "ChatGPT.exe"),
                                 "ensure_windows_bridge": root / "bridge", "data_dir": root / "data",
                                 "deepseek_catalog": (root / "catalog.json", None), "validate": {}}.items():
                 stack.enter_context(patch.object(launch, name, return_value=value))
@@ -227,7 +229,7 @@ class LaunchTests(unittest.TestCase):
             (root / "config.toml").write_text('model="personal-model"\n')
             legacy = new_profile("DeepSeek", "deepseek", "https://api.deepseek.com", "deepseek-chat")
             stack.enter_context(patch.dict(os.environ, {"CODEX_HOME": str(root)}))
-            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli"),
+            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli", root / "ChatGPT.exe"),
                                 "ensure_windows_bridge": root / "bridge", "data_dir": root / "data",
                                 "deepseek_catalog": (root / "catalog.json", None), "validate": {}}.items():
                 stack.enter_context(patch.object(launch, name, return_value=value))
@@ -257,7 +259,7 @@ class LaunchTests(unittest.TestCase):
             saved.parent.mkdir(parents=True)
             saved.write_text("model-b", encoding="utf-8")
             stack.enter_context(patch.dict(os.environ, {"CODEX_HOME": str(root)}))
-            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli"),
+            for name, value in {"is_desktop_running": False, "windows_runtime": (root / "app", root / "cli", root / "ChatGPT.exe"),
                                 "ensure_windows_bridge": root / "bridge", "data_dir": root / "data", "validate": {}}.items():
                 stack.enter_context(patch.object(launch, name, return_value=value))
             stack.enter_context(patch.object(launch.CredentialStore, "get", return_value="fixture-key"))

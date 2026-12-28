@@ -22,10 +22,10 @@ class WindowsRuntimeTests(unittest.TestCase):
             with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), patch.object(
                 platforms.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=str(package))
             ):
-                self.assertEqual(platforms.windows_runtime(), (app, bundled))
+                self.assertEqual(platforms.windows_runtime(), (app, bundled, app))
                 cached = stale.parent.parent / "new/codex.exe"
                 cached.parent.mkdir(); cached.write_bytes(bundled.read_bytes())
-                self.assertEqual(platforms.windows_runtime(), (app, cached))
+                self.assertEqual(platforms.windows_runtime(), (app, cached, app))
 
     def test_incomplete_official_package_still_fails(self):
         with tempfile.TemporaryDirectory() as d, patch.object(

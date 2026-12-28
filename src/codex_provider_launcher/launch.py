@@ -63,9 +63,11 @@ def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_
     if is_desktop_running():
         raise RuntimeError("请先正常退出所有 Codex Desktop 窗口，然后再次启动；未修改配置。")
     if os.name == "nt":
-        desktop, cli = windows_runtime()
+        desktop, cli, image = windows_runtime()
         bridge = ensure_windows_bridge()
-        command = [str(desktop)]
+        # Use the MSIX alias as CreateProcess application, but keep the official
+        # command line so notification activation shares the same Electron lock.
+        command = [str(image)]
     else:
         desktop = None
         if sys.platform == "darwin":
@@ -245,7 +247,8 @@ def launch(profile: Profile | None, personal_model: str, cli_path: str, desktop_
                 view_change = prepare_view(config_home, api=bool(profile) and not personal_auth, backups=data_dir() / "backups")
                 if view_change:
                     logger().info("local desktop project view prepared mode=%s", "api" if profile and not personal_auth else "personal")
-                child = subprocess.Popen(command, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                options = {"executable": str(desktop)} if os.name == "nt" and command[0] != str(desktop) else {}
+                child = subprocess.Popen(command, env=env, **options, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 logger().info("Codex launch process created pid=%s", getattr(child, "pid", "unknown"))
             except BaseException:
                 try:

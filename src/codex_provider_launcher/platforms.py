@@ -59,7 +59,8 @@ def windows_app_entry(package: Path, desktop: Path) -> Path:
     return desktop  # Legacy packages without Skydive.
 
 
-def windows_runtime() -> tuple[Path, Path]:
+def windows_runtime() -> tuple[Path, Path, Path]:
+    """Return execution entry, CLI, and the official argv[0]."""
     if os.name != "nt":
         raise RuntimeError("此操作只适用于 Windows。")
     query = "(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation"
@@ -72,18 +73,19 @@ def windows_runtime() -> tuple[Path, Path]:
     bundled = package / "app" / "resources" / "codex.exe"
     if not app.is_file() or not bundled.is_file():
         raise RuntimeError("Codex Desktop 安装目录不完整。")
-    app = windows_app_entry(package, app)
+    image = app
+    app = windows_app_entry(package, image)
     digest = hashlib.sha256(bundled.read_bytes()).digest()
     root = Path(os.environ["LOCALAPPDATA"]) / "OpenAI" / "Codex" / "bin"
     for cli in root.glob("*/codex.exe"):
         try:
             if hashlib.sha256(cli.read_bytes()).digest() == digest:
-                return app, cli
+                return (app, cli, image)
         except OSError:
             continue  # An obsolete cache entry must not hide the bundled runtime.
     # Store updates replace the app before Desktop populates its CLI cache. The
     # executable in this very package is already the matching official runtime.
-    return app, bundled
+    return (app, bundled, image)
 
 
 def ensure_windows_bridge() -> Path:
